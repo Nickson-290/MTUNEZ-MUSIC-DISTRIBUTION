@@ -122,3 +122,41 @@ create policy "Artists delete own release assets" on storage.objects
 for delete to authenticated using (
   bucket_id = 'release-assets' and (storage.foldername(name))[1] = auth.uid()::text
 );
+
+
+-- Protected administrator access. Rows must be created manually by the project owner
+-- in the Supabase SQL Editor after the administrator has registered.
+create table if not exists public.admin_users (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.admin_users enable row level security;
+
+drop policy if exists "Admins can read own admin grant" on public.admin_users;
+create policy "Admins can read own admin grant" on public.admin_users
+for select to authenticated using (user_id = auth.uid());
+
+-- Administrators can review every release and update its workflow status.
+drop policy if exists "Admins read all releases" on public.releases;
+create policy "Admins read all releases" on public.releases
+for select to authenticated using (
+  exists (select 1 from public.admin_users a where a.user_id = auth.uid())
+);
+drop policy if exists "Admins update all releases" on public.releases;
+create policy "Admins update all releases" on public.releases
+for update to authenticated using (
+  exists (select 1 from public.admin_users a where a.user_id = auth.uid())
+) with check (
+  exists (select 1 from public.admin_users a where a.user_id = auth.uid())
+);
+
+drop policy if exists "Admins add distribution events" on public.distribution_events;
+create policy "Admins add distribution events" on public.distribution_events
+for insert to authenticated with check (
+  exists (select 1 from public.admin_users a where a.user_id = auth.uid())
+);
+
+-- Add this separate statement after your admin account has signed up:
+-- insert into public.admin_users (user_id)
+-- select id from auth.users where email = 'YOUR_ADMIN_EMAIL'
+-- on conflict (user_id) do nothing;
