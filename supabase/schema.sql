@@ -160,3 +160,19 @@ for insert to authenticated with check (
 -- insert into public.admin_users (user_id)
 -- select id from auth.users where email = 'YOUR_ADMIN_EMAIL'
 -- on conflict (user_id) do nothing;
+
+
+-- MTunez-issued API credentials. Plaintext keys are never stored in this table.
+create table if not exists public.api_keys (
+  id uuid primary key default gen_random_uuid(),
+  label text not null,
+  key_prefix text not null,
+  key_hash text not null unique,
+  scopes text[] not null default array['releases:read']::text[],
+  created_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+alter table public.api_keys enable row level security;
+-- No direct client policies: all key management goes through the admin-only Edge Function.
