@@ -21,7 +21,7 @@ create table if not exists public.releases (
   language text,
   explicit boolean not null default false,
   status text not null default 'submitted'
-    check (status in ('submitted','under_review','needs_changes','approved','delivered','rejected')),
+    check (status in ('submitted','under_review','needs_changes','approved','rejected')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (id, user_id)
