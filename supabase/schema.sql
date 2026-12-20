@@ -23,12 +23,13 @@ create table if not exists public.releases (
   status text not null default 'submitted'
     check (status in ('submitted','under_review','needs_changes','approved','delivered','rejected')),
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  unique (id, user_id)
 );
 
 create table if not exists public.release_tracks (
   id uuid primary key default gen_random_uuid(),
-  release_id uuid not null references public.releases(id) on delete cascade,
+  release_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
   title text not null,
   isrc text,
@@ -36,16 +37,20 @@ create table if not exists public.release_tracks (
   cover_art_path text not null,
   explicit boolean not null default false,
   track_number integer not null default 1 check (track_number > 0),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint release_tracks_release_owner_fk
+    foreign key (release_id, user_id) references public.releases(id, user_id) on delete cascade
 );
 
 create table if not exists public.release_platforms (
   id uuid primary key default gen_random_uuid(),
-  release_id uuid not null references public.releases(id) on delete cascade,
+  release_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
   platform text not null,
   created_at timestamptz not null default now(),
-  unique(release_id, platform)
+  unique(release_id, platform),
+  constraint release_platforms_release_owner_fk
+    foreign key (release_id, user_id) references public.releases(id, user_id) on delete cascade
 );
 
 create table if not exists public.distribution_events (
@@ -71,7 +76,7 @@ create policy "Artists read own releases" on public.releases
 for select to authenticated using (user_id = auth.uid());
 drop policy if exists "Artists submit own releases" on public.releases;
 create policy "Artists submit own releases" on public.releases
-for insert to authenticated with check (user_id = auth.uid());
+for insert to authenticated with check (user_id = auth.uid() and status = 'submitted');
 drop policy if exists "Artists update own unprocessed releases" on public.releases;
 create policy "Artists update own unprocessed releases" on public.releases
 for update to authenticated using (user_id = auth.uid() and status = 'submitted')
@@ -110,19 +115,43 @@ on conflict (id) do nothing;
 drop policy if exists "Artists upload into own release folder" on storage.objects;
 create policy "Artists upload into own release folder" on storage.objects
 for insert to authenticated with check (
-  bucket_id = 'release-assets' and (storage.foldername(name))[1] = auth.uid()::text
+  bucket_id = 'release-assets'
+  and (storage.foldername(name))[1] = auth.uid()::text
+  and (storage.foldername(name))[2] is not null
+  and exists (
+    select 1 from public.releases r
+    where r.id::text = (storage.foldername(name))[2]
+      and r.user_id = auth.uid()
+  )
 );
 drop policy if exists "Artists read own release assets" on storage.objects;
 create policy "Artists read own release assets" on storage.objects
 for select to authenticated using (
-  bucket_id = 'release-assets' and (storage.foldername(name))[1] = auth.uid()::text
+  bucket_id = 'release-assets'
+  and (storage.foldername(name))[1] = auth.uid()::text
+  and (storage.foldername(name))[2] is not null
+  and exists (
+    select 1 from public.releases r
+    where r.id::text = (storage.foldername(name))[2]
+      and r.user_id = auth.uid()
+  )
 );
 drop policy if exists "Artists delete own release assets" on storage.objects;
 create policy "Artists delete own release assets" on storage.objects
 for delete to authenticated using (
-  bucket_id = 'release-assets' and (storage.foldername(name))[1] = auth.uid()::text
+  bucket_id = 'release-assets'
+  and (storage.foldername(name))[1] = auth.uid()::text
+  and (storage.foldername(name))[2] is not null
+  and exists (
+    select 1 from public.releases r
+    where r.id::text = (storage.foldername(name))[2]
+      and r.user_id = auth.uid()
+  )
 );
 
+
+-- Restrict artist-created releases to the initial submitted state. Only admins may
+-- advance workflow state; the release UPDATE RLS policies below enforce this.
 
 -- Protected administrator access. Rows must be created manually by the project owner
 -- in the Supabase SQL Editor after the administrator has registered.
